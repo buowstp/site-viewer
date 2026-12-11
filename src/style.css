@@ -161,3 +161,12 @@ body.pen-mode #toolbar button:not([data-tool]) { opacity: .35; pointer-events: n
 .dlabel { position: absolute; left: 0; top: 0; font-size: 11.5px; font-weight: 600; color: #0b5cad; background: rgba(255,255,255,.92);
   padding: 1px 4px; border-radius: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; will-change: transform; }
 #toolbar button.hidden { display: none; }
+
+.tlabel { position: absolute; left: 0; top: 0; font-size: 11.5px; font-weight: 500; color: #16191d; background: rgba(255,255,255,.95);
+  border: 1px solid #c9ced6; padding: 3px 7px; border-radius: 6px; max-width: 220px; white-space: normal; line-height: 1.3;
+  box-shadow: 0 1px 4px rgba(0,0,0,.12); will-change: transform; }
+#formats { font-size: 13px; color: var(--muted); line-height: 1.6; }
+#formats b { color: var(--text); font-weight: 600; margin-right: 4px; }
+.fmt { display: inline-block; background: #eceef2; color: var(--text); border-radius: 6px; padding: 1px 7px; margin: 2px 4px 2px 0; font-weight: 500; }
+.fmtnote { font-size: 12.5px; margin-top: 4px; }
+#toolbar { max-height: calc(100vh - 90px); overflow-y: auto; }

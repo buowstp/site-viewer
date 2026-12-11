@@ -13,6 +13,7 @@ module SiteViewerExport
   INCH_TO_M = 0.0254
 
   class Exporter
+    attr_reader :dims, :texts, :guides
     def initialize(model)
       @model = model
       @buckets = {}      # [tags_key, mat_key] => {pos:[], nrm:[], idx:[]}
@@ -20,6 +21,8 @@ module SiteViewerExport
       @materials = {}    # mat_key => {color:[r,g,b,a], name:}
       @sections = []
       @dims = []
+      @texts = []
+      @guides = []
       @face_count = 0
     end
 
@@ -70,6 +73,10 @@ module SiteViewerExport
           add_dim_linear(e, tr, tags + [tag_name(e)].compact)
         when Sketchup::DimensionRadial
           add_dim_radial(e, tr, tags + [tag_name(e)].compact)
+        when Sketchup::Text
+          add_text(e, tr, tags + [tag_name(e)].compact)
+        when Sketchup::ConstructionLine
+          add_guide(e, tr, tags + [tag_name(e)].compact)
         end
       end
     end
@@ -146,10 +153,16 @@ module SiteViewerExport
       ep = e.is_a?(Array) ? e[1] : e
       return unless sp.is_a?(Geom::Point3d) && ep.is_a?(Geom::Point3d)
       off = d.offset_vector.transform(tr)
+      a = sp.transform(tr); b = ep.transform(tr)
+      len = a.distance(b)
+      txt = dim_text(d, len)
+      auto = d.text.to_s.empty? || d.text.to_s.include?('<>') || d.text.to_s == Sketchup.format_length(len).to_s ||
+             d.text.to_s.gsub(/[^0-9.]/, '').to_f.round(3) == (len.to_f * 25.4).round(3) ||
+             d.text.to_s.gsub(/[^0-9.]/, '').to_f.round(3) == len.to_f.to_mm.round(0)
       @dims << {
         'type' => 'linear', 'tags' => tags.uniq.sort,
-        'a' => conv(sp.transform(tr)), 'b' => conv(ep.transform(tr)), 'off' => conv(off),
-        'text' => dim_text(d, sp.distance(ep))
+        'a' => conv(a), 'b' => conv(b), 'off' => conv(off),
+        'text' => txt, 'len' => len.to_f * INCH_TO_M, 'auto' => auto
       }
     rescue StandardError => ex
       puts "Site Viewer: dimension skipped: #{ex.message}"
@@ -161,6 +174,26 @@ module SiteViewerExport
       @dims << { 'type' => 'radial', 'tags' => tags.uniq.sort, 'leader' => pts, 'text' => dim_text(d, nil) }
     rescue StandardError => ex
       puts "Site Viewer: dimension skipped: #{ex.message}"
+    end
+
+    # Leader text (callouts): anchor point, leader vector, text
+    def add_text(t, tr, tags)
+      return unless t.has_leader?
+      p = t.point.transform(tr)
+      v = t.vector.transform(tr)
+      @texts << { 'tags' => tags.uniq.sort, 'point' => conv(p), 'vec' => conv(v), 'text' => t.text.to_s, 'leader' => t.display_leader? }
+    rescue StandardError => ex
+      puts "Site Viewer: text skipped: #{ex.message}"
+    end
+
+    # Guide lines (construction lines), often used as grid lines
+    def add_guide(g, tr, tags)
+      p = g.position.transform(tr)
+      dir = g.direction.transform(tr); dir.normalize!
+      @guides << { 'tags' => tags.uniq.sort, 'point' => conv(p), 'dir' => conv_vec(dir),
+                   'start' => (g.start ? conv(g.start.transform(tr)) : nil), 'end' => (g.end ? conv(g.end.transform(tr)) : nil) }
+    rescue StandardError => ex
+      puts "Site Viewer: guide skipped: #{ex.message}"
     end
 
     def active_section_id
@@ -293,12 +326,14 @@ module SiteViewerExport
         'scenes' => scenes_json,
         'sections' => @sections,
         'dims' => @dims,
+        'texts' => @texts,
+        'guides' => @guides,
         'exportedAt' => Time.now.utc.strftime('%Y-%m-%dT%H:%M:%SZ')
       }
 
       bin << ("\0" * ((4 - bin.bytesize % 4) % 4))
       gltf = {
-        'asset' => { 'version' => '2.0', 'generator' => 'SiteViewer SketchUp Exporter 1.1' },
+        'asset' => { 'version' => '2.0', 'generator' => 'SiteViewer SketchUp Exporter 1.2' },
         'scene' => 0,
         'scenes' => [{ 'nodes' => (0...nodes.size).to_a, 'extras' => meta }],
         'nodes' => nodes, 'meshes' => meshes, 'materials' => gl_mats,
@@ -326,10 +361,12 @@ module SiteViewerExport
       path += '.glb' unless path.downcase.end_with?('.glb')
     end
     t0 = Time.now
-    data, faces = Exporter.new(model).run
+    ex = Exporter.new(model)
+    data, faces = ex.run
     File.open(path, 'wb') { |f| f.write(data) }
-    msg = "Exported #{faces} faces, #{(data.bytesize / 1048576.0).round(1)} MB in #{(Time.now - t0).round(1)} s\n#{path}"
-    { 'path' => path, 'faces' => faces, 'bytes' => data.bytesize, 'message' => msg }
+    msg = "Exported #{faces} faces, #{ex.dims.size} dimensions, #{ex.texts.size} labels, #{ex.guides.size} guides\n" \
+          "#{(data.bytesize / 1048576.0).round(1)} MB in #{(Time.now - t0).round(1)} s\n#{path}"
+    { 'path' => path, 'faces' => faces, 'dims' => ex.dims.size, 'texts' => ex.texts.size, 'guides' => ex.guides.size, 'bytes' => data.bytesize, 'message' => msg }
   end
 
   unless file_loaded?(__FILE__)

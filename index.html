@@ -27,7 +27,7 @@
     </button>
     <div id="title"><span id="modelName">Site Viewer</span><span id="sceneName"></span></div>
     <div class="spacer"></div>
-    <div id="unitToggle" class="seg small"><button data-u="mm" class="on">mm</button><button data-u="m">m</button></div>
+    <div id="unitToggle" class="seg small"><button data-u="mm" class="on">mm</button><button data-u="cm">cm</button><button data-u="m">m</button><button data-u="ft">ft-in</button></div>
   </header>
 
   <!-- Right toolbar -->
@@ -57,6 +57,12 @@
     </button>
     <button id="btnDims" class="toggle on hidden" title="ระยะ Dim จาก SketchUp">
       <svg viewBox="0 0 24 24"><path d="M4 8v8M20 8v8M4 12h16"/><path d="M6.5 10.5 4 12l2.5 1.5M17.5 10.5 20 12l-2.5 1.5"/></svg><span>Dim</span>
+    </button>
+    <button id="btnTexts" class="toggle on hidden" title="ป้ายข้อความจาก SketchUp">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg><span>ป้าย</span>
+    </button>
+    <button id="btnGrid" class="toggle" title="กริด / Guide">
+      <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16"/></svg><span>Grid</span>
     </button>
     <button id="btnEdges" class="toggle on" title="เส้นขอบ">
       <svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg><span>เส้น</span>
@@ -105,7 +111,7 @@
       <div class="sheet-head">
         <div>
           <h1>Site Viewer</h1>
-          <p class="muted">เปิดโมเดล 3D จาก SketchUp (.glb ที่ export ด้วยปลั๊กอิน Site Viewer)</p>
+          <p class="muted">ดูโมเดล 3D จาก SketchUp ที่หน้างาน</p>
         </div>
         <button id="libraryClose" class="icon hidden">✕</button>
       </div>
@@ -114,6 +120,7 @@
         <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
         เปิดไฟล์จาก iPad / iCloud / OneDrive
       </label>
+      <div id="formats"></div>
       <div class="tabs seg"><button class="on" data-tab="models">โมเดล</button><button data-tab="markups">ภาพ Markup</button></div>
       <div id="libList"></div>
     </div>

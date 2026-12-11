@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { parseModel, extOf, isSupported, SUPPORTED, NOT_SUPPORTED } from './formats.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import * as db from './db.js';
 import './style.css';
@@ -58,7 +58,7 @@ let nodes = []; // {obj, tags, kind}
 const tagState = new Map();
 let edgesOn = true;
 let xray = false;
-let units = 'mm';
+let units = (() => { try { return localStorage.getItem('sv_units') || 'mm'; } catch (e) { return 'mm'; } })();
 let currentModel = null; // {id, name}
 
 function resize() {
@@ -113,26 +113,27 @@ function render() {
 }
 
 // ---------------------------------------------------------------- loading
-const loader = new GLTFLoader();
+const mats = (o) => (Array.isArray(o.material) ? o.material : [o.material]);
 async function loadModel(buffer, info) {
   $('#loading').classList.remove('hidden');
   await new Promise((r) => setTimeout(r, 30));
   try {
-    const gltf = await loader.parseAsync(buffer, '');
+    const ext = info.ext || 'glb';
+    const parsed = await parseModel(buffer, ext, info.name);
     if (modelRoot) { scene.remove(modelRoot); disposeTree(modelRoot); }
     measure.clearAll();
     ink.clear();
-    modelRoot = gltf.scene;
-    meta = (gltf.scene.userData && gltf.scene.userData.siteViewer) ? gltf.scene.userData : null;
-    if (!meta) meta = { tags: [], scenes: [], sections: [], title: info.name, units: 'mm' };
+    modelRoot = parsed.root;
+    meta = parsed.meta;
     nodes = [];
     modelRoot.traverse((o) => {
       const tags = (o.userData && o.userData.tags) || [];
       if (o.isMesh) {
-        const m = o.material;
-        m.polygonOffset = true; m.polygonOffsetFactor = 1; m.polygonOffsetUnits = 1;
-        m.side = THREE.DoubleSide;
-        m.userData.baseOpacity = m.opacity; m.userData.baseTransparent = m.transparent;
+        for (const m of mats(o)) {
+          m.polygonOffset = true; m.polygonOffsetFactor = 1; m.polygonOffsetUnits = 1;
+          m.side = THREE.DoubleSide;
+          m.userData.baseOpacity = m.opacity; m.userData.baseTransparent = m.transparent;
+        }
         o.geometry.computeBoundsTree();
         nodes.push({ obj: o, tags, kind: 'faces' });
       } else if (o.isLine || o.isLineSegments) {
@@ -150,8 +151,8 @@ async function loadModel(buffer, info) {
     tagState.clear();
     (meta.tags || []).forEach((t) => tagState.set(t.name, t.visible !== false));
     sections.init(meta.sections || []);
-    dims.build(meta.dims || []);
-    units = meta.units === 'm' ? 'm' : 'mm';
+    dims.build(meta.dims || [], meta.texts || []);
+    grid.build(meta.guides || []);
     setUnits(units);
     applyVisibility();
     applyXray();
@@ -166,6 +167,7 @@ async function loadModel(buffer, info) {
     setTool('orbit');
     dirty = true;
     setTimeout(() => saveThumb(info.id), 400);
+    if (parsed.note) toast(parsed.note, 3500);
   } catch (err) {
     console.error(err);
     toast('เปิดไฟล์ไม่ได้: ' + (err.message || err), 4000);
@@ -176,7 +178,7 @@ async function loadModel(buffer, info) {
 function disposeTree(root) {
   root.traverse((o) => {
     if (o.geometry) { if (o.geometry.boundsTree) o.geometry.disposeBoundsTree(); o.geometry.dispose(); }
-    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose());
+    if (o.material) mats(o).forEach((m) => m.dispose());
   });
 }
 
@@ -187,15 +189,17 @@ function applyVisibility() {
     n.obj.visible = tagsOk && (n.kind !== 'edges' || edgesOn);
   }
   dims.applyVisibility();
+  grid.applyVisibility();
   dirty = true;
 }
 function applyXray() {
   for (const n of nodes) {
     if (n.kind !== 'faces') continue;
-    const m = n.obj.material;
-    if (xray) { m.transparent = true; m.opacity = Math.min(m.userData.baseOpacity, 0.22); m.depthWrite = false; }
-    else { m.transparent = m.userData.baseTransparent; m.opacity = m.userData.baseOpacity; m.depthWrite = true; }
-    m.needsUpdate = true;
+    for (const m of mats(n.obj)) {
+      if (xray) { m.transparent = true; m.opacity = Math.min(m.userData.baseOpacity, 0.22); m.depthWrite = false; }
+      else { m.transparent = m.userData.baseTransparent; m.opacity = m.userData.baseOpacity; m.depthWrite = true; }
+      m.needsUpdate = true;
+    }
   }
   $('#btnXray').classList.toggle('on', xray);
   dirty = true;
@@ -410,6 +414,8 @@ function setSceneLabel(name) { $('#sceneName').textContent = name; }
 // ---------------------------------------------------------------- units
 function setUnits(u) {
   units = u;
+  try { localStorage.setItem('sv_units', u); } catch (e) { /* ignore */ }
+  dims.refreshText();
   $$('#unitToggle button').forEach((b) => b.classList.toggle('on', b.dataset.u === u));
   dirty = true;
   if (openPanelName === 'section') renderPanel();
@@ -417,7 +423,19 @@ function setUnits(u) {
 function fmtLen(m, signed = false) {
   const v = signed ? m : Math.abs(m);
   if (units === 'm') return v.toFixed(3) + ' m';
+  if (units === 'cm') return (v * 100).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' cm';
+  if (units === 'ft') return fmtFtIn(v);
   return Math.round(v * 1000).toLocaleString('en-US') + ' mm';
+}
+function fmtFtIn(m) {
+  const neg = m < 0; let inch = Math.abs(m) / 0.0254;
+  let ft = Math.floor(inch / 12); inch -= ft * 12;
+  let n16 = Math.round(inch * 16);
+  if (n16 >= 192) { ft += 1; n16 -= 192; }
+  const whole = Math.floor(n16 / 16); let frac = n16 % 16; let den = 16;
+  while (frac && frac % 2 === 0) { frac /= 2; den /= 2; }
+  const ins = `${whole}${frac ? ` ${frac}/${den}` : ''}"`;
+  return (neg ? '-' : '') + (ft ? `${ft}'-${ins}` : ins);
 }
 
 // ---------------------------------------------------------------- picking
@@ -462,8 +480,10 @@ function pick(x, y, snap = true) {
     const along = raycaster.ray.origin.distanceTo(p);
     if (hit && along > hit.distance + tol) continue; // hidden behind a face
     const pos = lh.object.geometry.attributes.position;
-    const a = new THREE.Vector3().fromBufferAttribute(pos, lh.index);
-    const b = new THREE.Vector3().fromBufferAttribute(pos, lh.index + 1);
+    const idx = lh.object.geometry.index;
+    const i0 = idx ? idx.getX(lh.index) : lh.index, i1 = idx ? idx.getX(lh.index + 1) : lh.index + 1;
+    const a = new THREE.Vector3().fromBufferAttribute(pos, i0).applyMatrix4(lh.object.matrixWorld);
+    const b = new THREE.Vector3().fromBufferAttribute(pos, i1).applyMatrix4(lh.object.matrixWorld);
     consider(a, 'vertex'); consider(b, 'vertex');
     // midpoint snap
     consider(a.clone().add(b).multiplyScalar(0.5), 'vertex');
@@ -471,7 +491,7 @@ function pick(x, y, snap = true) {
   }
   if (hit && hit.face) {
     const pos = hit.object.geometry.attributes.position;
-    for (const i of [hit.face.a, hit.face.b, hit.face.c]) consider(new THREE.Vector3().fromBufferAttribute(pos, i), 'vertex');
+    for (const i of [hit.face.a, hit.face.b, hit.face.c]) consider(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(hit.object.matrixWorld), 'vertex');
   }
   if (vertexCand) return { point: vertexCand.point, type: 'vertex' };
   if (edgeCand) return { point: edgeCand.point, type: 'edge' };
@@ -482,14 +502,15 @@ function pick(x, y, snap = true) {
 // ---------------------------------------------------------------- dimensions (from SketchUp)
 const occRay = new THREE.Raycaster(); occRay.firstHitOnly = true;
 const dims = {
-  on: true, items: [], group: new THREE.Group(),
+  on: true, textsOn: true, items: [], group: new THREE.Group(),
   mat: new THREE.LineBasicMaterial({ color: 0x0b5cad }),
+  tmat: new THREE.LineBasicMaterial({ color: 0x3a4049 }),
   init() { scene.add(this.group); },
   clear() {
     this.items.forEach((d) => { d.obj.geometry.dispose(); d.label.remove(); });
     this.group.clear(); this.items = [];
   },
-  build(list) {
+  build(list, texts) {
     this.clear();
     for (const d of list || []) {
       const segs = [];
@@ -521,15 +542,40 @@ const dims = {
       } else continue;
       const obj = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(segs), this.mat);
       this.group.add(obj);
-      const label = el('div', 'dlabel'); label.textContent = d.text; $('#labels').append(label);
-      this.items.push({ obj, label, tags: d.tags || [], p1, p2, mid: p1.clone().add(p2).multiplyScalar(0.5), text: d.text, w: 0 });
+      const label = el('div', 'dlabel'); $('#labels').append(label);
+      this.items.push({ kind: 'dim', obj, label, tags: d.tags || [], p1, p2, mid: p1.clone().add(p2).multiplyScalar(0.5),
+        raw: d.text, len: d.auto && d.len ? d.len : null, text: d.text, w: 0 });
     }
-    $('#btnDims').classList.toggle('hidden', !this.items.length);
+    // leader text / callouts
+    for (const t of texts || []) {
+      const p = new THREE.Vector3(...t.point), q = p.clone().add(new THREE.Vector3(...t.vec));
+      const segs = t.leader === false ? [p, p] : [p, q];
+      const obj = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(segs), this.tmat);
+      this.group.add(obj);
+      const label = el('div', 'tlabel'); label.textContent = t.text; $('#labels').append(label);
+      this.items.push({ kind: 'text', obj, label, tags: t.tags || [], anchor: p, at: q, text: t.text, w: 0 });
+    }
+    const nd = this.items.filter((d) => d.kind === 'dim').length, nt = this.items.length - nd;
+    $('#btnDims').classList.toggle('hidden', !nd);
+    $('#btnTexts').classList.toggle('hidden', !nt);
+    this.refreshText();
     this.applyVisibility();
   },
+  refreshText() {
+    for (const d of this.items) {
+      if (d.kind !== 'dim') continue;
+      d.text = d.len ? fmtLen(d.len) : d.raw;
+      d.label.textContent = d.text; d.w = 0;
+    }
+    dirty = true;
+  },
   applyVisibility() {
-    for (const d of this.items) d.obj.visible = this.on && d.tags.every((t) => tagState.get(t) !== false);
+    for (const d of this.items) {
+      const on = d.kind === 'dim' ? this.on : this.textsOn;
+      d.obj.visible = on && d.tags.every((t) => tagState.get(t) !== false);
+    }
     $('#btnDims').classList.toggle('on', this.on);
+    $('#btnTexts').classList.toggle('on', this.textsOn);
     dirty = true;
   },
   occluded(p) {
@@ -544,13 +590,35 @@ const dims = {
   updateLabels() {
     const placed = [];
     const W = canvas.clientWidth, H = canvas.clientHeight;
+    const offscreen = (m) => m.behind || m.x < -50 || m.y < -50 || m.x > W + 50 || m.y > H + 50;
     this.meshes = nodes.filter((n) => n.kind === 'faces' && n.obj.visible).map((n) => n.obj);
-    for (const d of this.items) {
-      let show = d.obj.visible && !sections.isClipped(d.mid);
+    // callouts first: they are few and usually important
+    const order = this.items.filter((d) => d.kind === 'text').concat(this.items.filter((d) => d.kind === 'dim'));
+    for (const d of order) {
+      let show = d.obj.visible;
+      if (d.kind === 'text') {
+        if (show && sections.isClipped(d.anchor)) show = false;
+        let m;
+        if (show) { m = toScreen(d.at); if (offscreen(m)) show = false; }
+        if (show && !xray && this.occluded(d.anchor)) show = false;
+        if (show) {
+          if (!d.w) d.w = Math.min(220, d.text.length * 6.5 + 14);
+          const r = d.w / 2 + 6;
+          if (placed.some((q) => Math.hypot(q.x - m.x, q.y - m.y) < (q.r + r) * 0.5)) show = false;
+          else {
+            placed.push({ x: m.x, y: m.y, r });
+            d.label.style.transform = `translate(${m.x}px, ${m.y}px) translate(-50%, -50%)`;
+            d.screen = m;
+          }
+        }
+        d.shown = show; d.label.style.display = show ? '' : 'none';
+        continue;
+      }
+      if (show && sections.isClipped(d.mid)) show = false;
       let s1, s2, m;
       if (show) {
         s1 = toScreen(d.p1); s2 = toScreen(d.p2); m = toScreen(d.mid);
-        if (m.behind || m.x < -50 || m.y < -50 || m.x > W + 50 || m.y > H + 50) show = false;
+        if (offscreen(m)) show = false;
       }
       if (show) {
         if (!d.w) d.w = d.text.length * 7 + 10;
@@ -576,6 +644,55 @@ const dims = {
   },
 };
 dims.init();
+
+// ---------------------------------------------------------------- grid (ground grid + SketchUp guide lines)
+const grid = {
+  on: false, group: new THREE.Group(), guides: [], step: 1,
+  init() { scene.add(this.group); },
+  build(guides) {
+    this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    this.group.clear(); this.guides = [];
+    if (modelBox.isEmpty()) return;
+    const size = modelBox.getSize(new THREE.Vector3());
+    const span = Math.max(size.x, size.z);
+    // "nice" spacing so there are roughly 10-25 cells across the model
+    const raw = span / 15, pow = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 5, 10].map((k) => k * pow).find((v) => v >= raw) || pow * 10;
+    this.step = step;
+    const y = modelBox.min.y <= 0 && modelBox.max.y >= 0 ? 0 : modelBox.min.y; // SketchUp ground (Z=0) when inside the model
+    const pad = step * 2;
+    const x0 = Math.floor((modelBox.min.x - pad) / step) * step, x1 = Math.ceil((modelBox.max.x + pad) / step) * step;
+    const z0 = Math.floor((modelBox.min.z - pad) / step) * step, z1 = Math.ceil((modelBox.max.z + pad) / step) * step;
+    const minor = [], major = [];
+    for (let x = x0, i = Math.round(x0 / step); x <= x1 + 1e-9; x += step, i++) (i % 5 === 0 ? major : minor).push(x, y, z0, x, y, z1);
+    for (let z = z0, i = Math.round(z0 / step); z <= z1 + 1e-9; z += step, i++) (i % 5 === 0 ? major : minor).push(x0, y, z, x1, y, z);
+    const mk = (arr, color, opacity) => {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+      return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+    };
+    this.group.add(mk(minor, 0x8a93a0, 0.35), mk(major, 0x5b6573, 0.7));
+    // SketchUp guide lines (often used as structural grid lines)
+    const L = modelBox.getBoundingSphere(new THREE.Sphere()).radius * 1.2;
+    for (const gd of guides) {
+      const p = new THREE.Vector3(...gd.point), dir = new THREE.Vector3(...gd.dir).normalize();
+      const a = gd.start ? new THREE.Vector3(...gd.start) : p.clone().addScaledVector(dir, -L);
+      const b = gd.end ? new THREE.Vector3(...gd.end) : p.clone().addScaledVector(dir, L);
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]),
+        new THREE.LineDashedMaterial({ color: 0xd9480f, dashSize: step * 0.25, gapSize: step * 0.12, transparent: true, opacity: 0.9 }));
+      line.computeLineDistances();
+      line.userData.tags = gd.tags || [];
+      this.group.add(line); this.guides.push(line);
+    }
+    this.applyVisibility();
+  },
+  applyVisibility() {
+    this.group.visible = this.on;
+    for (const g of this.guides) g.visible = g.userData.tags.every((t) => tagState.get(t) !== false);
+    $('#btnGrid').classList.toggle('on', this.on);
+    dirty = true;
+  },
+};
+grid.init();
 
 // ---------------------------------------------------------------- measure tool
 const measure = {
@@ -714,10 +831,11 @@ async function saveMarkup() {
   ctx.font = '600 11.5px -apple-system, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   for (const d of dims.items) {
     if (!d.shown) continue;
-    const tw = ctx.measureText(d.text).width + 8;
-    ctx.save(); ctx.translate(d.screen.x, d.screen.y); ctx.rotate(d.ang);
+    const r = d.label.getBoundingClientRect();
+    const tw = Math.max(ctx.measureText(d.text).width + 8, d.kind === 'text' ? r.width : 0);
+    ctx.save(); ctx.translate(d.screen.x, d.screen.y); ctx.rotate(d.ang || 0);
     ctx.fillStyle = 'rgba(255,255,255,0.92)'; roundRect(ctx, -tw / 2, -9, tw, 18, 4); ctx.fill();
-    ctx.fillStyle = '#0b5cad'; ctx.fillText(d.text, 0, 0.5);
+    ctx.fillStyle = d.kind === 'text' ? '#16191d' : '#0b5cad'; ctx.fillText(d.text, 0, 0.5, tw - 6);
     ctx.restore();
   }
   ctx.textBaseline = 'alphabetic';
@@ -834,7 +952,7 @@ async function renderLibrary() {
       const row = el('div', 'libitem');
       const open = el('button', 'open');
       open.innerHTML = `<div class="thumb" style="${m.thumb ? `background-image:url(${m.thumb})` : ''}">${m.thumb ? '' : '3D'}</div>
-        <div class="meta"><b>${esc(m.name)}</b><span>${fmtSize(m.size)} · ${fmtDate(m.date)}</span></div>`;
+        <div class="meta"><b>${esc(m.name)}</b><span>.${esc(m.ext || 'glb')} · ${fmtSize(m.size)} · ${fmtDate(m.date)}</span></div>`;
       open.onclick = () => openStored(m);
       const del = el('button', 'icon', '🗑');
       del.onclick = async () => { if (await confirmDelete(m.name)) { await db.del('models', m.id); await db.del('files', m.id); renderLibrary(); } };
@@ -866,7 +984,7 @@ async function openStored(m) {
   const f = await db.get('files', m.id);
   if (!f) { toast('ไม่พบข้อมูลไฟล์'); return; }
   m.date = Date.now(); await db.put('models', m);
-  loadModel(f.data, { id: m.id, name: m.name });
+  loadModel(f.data, { id: m.id, name: m.name, ext: m.ext || 'glb' });
 }
 async function saveThumb(id) {
   try {
@@ -909,18 +1027,19 @@ $('#imgDelete').onclick = async () => {
 $('#fileInput').addEventListener('change', async (e) => {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
-  if (/\.skp$/i.test(file.name)) { toast('ไฟล์ .skp เปิดตรงไม่ได้ ให้ export จาก SketchUp ด้วยเมนู Site Viewer › Export for iPad ก่อน', 5000); return; }
+  const ext = extOf(file.name);
+  if (NOT_SUPPORTED[ext]) { toast(NOT_SUPPORTED[ext], 7000); return; }
+  if (!isSupported(ext)) { toast(`ยังไม่รองรับไฟล์${ext ? ' .' + ext : 'นี้'} · เปิดได้: ` + SUPPORTED.map((x) => x.label).join(' '), 6000); return; }
   const buf = await file.arrayBuffer();
-  const magic = new TextDecoder().decode(new Uint8Array(buf, 0, 4));
-  if (magic !== 'glTF') { toast('ไฟล์นี้ไม่ใช่ .glb', 3500); return; }
+  if (ext === 'glb' && new TextDecoder().decode(new Uint8Array(buf, 0, 4)) !== 'glTF') { toast('ไฟล์ .glb นี้เสียหรือไม่ใช่ glb', 3500); return; }
   const id = 'md_' + Date.now();
-  const name = file.name.replace(/\.glb$/i, '');
+  const name = file.name.replace(/\.[^.]+$/, '');
   try {
     await db.put('files', { id, data: buf });
-    await db.put('models', { id, name, size: file.size, date: Date.now() });
+    await db.put('models', { id, name, ext, size: file.size, date: Date.now() });
     db.persist();
   } catch (err) { toast('บันทึกลงเครื่องไม่ได้ (พื้นที่เต็ม?) แต่ยังเปิดดูได้', 3500); }
-  loadModel(buf, { id, name });
+  loadModel(buf, { id, name, ext });
 });
 
 // ---------------------------------------------------------------- wire UI
@@ -930,6 +1049,11 @@ $('#panelClose').onclick = closePanel;
 $('#btnHome').onclick = () => { setSceneLabel(''); fitAll(true); };
 $('#btnXray').onclick = () => { xray = !xray; applyXray(); };
 $('#btnDims').onclick = () => { dims.on = !dims.on; dims.applyVisibility(); toast(dims.on ? 'แสดงระยะ Dim' : 'ซ่อนระยะ Dim', 1200); };
+$('#btnTexts').onclick = () => { dims.textsOn = !dims.textsOn; dims.applyVisibility(); toast(dims.textsOn ? 'แสดงป้ายข้อความ' : 'ซ่อนป้ายข้อความ', 1200); };
+$('#btnGrid').onclick = () => {
+  grid.on = !grid.on; grid.applyVisibility();
+  if (grid.on) toast(`กริดพื้น ช่องละ ${fmtLen(grid.step)} (เส้นเข้มทุก 5 ช่อง)` + (grid.guides.length ? ` · เส้น Guide ${grid.guides.length} เส้น` : ''), 2500);
+};
 $('#btnEdges').onclick = () => { edgesOn = !edgesOn; $('#btnEdges').classList.toggle('on', edgesOn); applyVisibility(); };
 $$('#unitToggle button').forEach((b) => (b.onclick = () => setUnits(b.dataset.u)));
 $('#btnLibrary').onclick = () => { $('#library').classList.remove('hidden'); renderLibrary(); };
@@ -958,6 +1082,8 @@ resize();
 requestAnimationFrame(loop);
 renderLibrary();
 
+$('#formats').innerHTML = '<b>เปิดได้:</b> ' + SUPPORTED.map((x) => `<span class="fmt" title="${esc(x.note)}">${x.label}</span>`).join('') +
+  '<div class="fmtnote">.glb จากปลั๊กอิน Site Viewer ได้ข้อมูลครบที่สุด (Tag, Scene, Section, Dim, ป้าย) · ไฟล์อื่นเปิดได้เฉพาะรูปทรง<br>.skp เปิดตรงบน iPad ไม่ได้ ต้อง export จาก SketchUp บนคอมก่อน</div>';
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
