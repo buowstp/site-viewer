@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="Site Viewer" />
+<meta name="theme-color" content="#f4f5f7" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="icon-180.png" />
+<title>Site Viewer</title>
+<meta name="claude:search" content="An iPad-first 3D model viewer for construction site work. Open a .glb exported from SketchUp, orbit the model, measure distances with vertex snapping, toggle tags, jump to saved scenes, cut sections and draw markup with Apple Pencil. Clean light engineering-style interface with a right-hand toolbar." />
+
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <canvas id="ink"></canvas>
+  <div id="labels"></div>
+
+  <!-- Top bar -->
+  <header id="topbar">
+    <button class="tb" id="btnLibrary" title="ไฟล์">
+      <svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H10l2 2h7.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>
+    </button>
+    <div id="title"><span id="modelName">Site Viewer</span><span id="sceneName"></span></div>
+    <div class="spacer"></div>
+    <div id="unitToggle" class="seg small"><button data-u="mm" class="on">mm</button><button data-u="m">m</button></div>
+  </header>
+
+  <!-- Right toolbar -->
+  <nav id="toolbar">
+    <button class="tool on" data-tool="orbit" title="หมุน/เลื่อน">
+      <svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg><span>ดู</span>
+    </button>
+    <button class="tool" data-tool="measure" title="วัดระยะ">
+      <svg viewBox="0 0 24 24"><path d="M3 16.5 16.5 3 21 7.5 7.5 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/></svg><span>วัด</span>
+    </button>
+    <button class="tool" data-tool="pen" title="ปากกา Markup">
+      <svg viewBox="0 0 24 24"><path d="M4 20l4-1L19.5 7.5a2.1 2.1 0 0 0-3-3L5 16z"/><path d="M14.5 6.5l3 3"/></svg><span>เขียน</span>
+    </button>
+    <div class="sep"></div>
+    <button class="panelbtn" data-panel="tags" title="Tags / Layers">
+      <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg><span>Tags</span>
+    </button>
+    <button class="panelbtn" data-panel="scenes" title="Scenes">
+      <svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="1.5"/><path d="M16 10l5-3v10l-5-3"/></svg><span>Scenes</span>
+    </button>
+    <button class="panelbtn" data-panel="section" title="Section">
+      <svg viewBox="0 0 24 24"><path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M2 13h20" stroke-dasharray="2 2"/></svg><span>Section</span>
+    </button>
+    <div class="sep"></div>
+    <button id="btnXray" class="toggle" title="โปร่งใส">
+      <svg viewBox="0 0 24 24"><rect x="4" y="4" width="11" height="11" rx="1"/><rect x="9" y="9" width="11" height="11" rx="1" stroke-dasharray="2 2"/></svg><span>X-Ray</span>
+    </button>
+    <button id="btnDims" class="toggle on hidden" title="ระยะ Dim จาก SketchUp">
+      <svg viewBox="0 0 24 24"><path d="M4 8v8M20 8v8M4 12h16"/><path d="M6.5 10.5 4 12l2.5 1.5M17.5 10.5 20 12l-2.5 1.5"/></svg><span>Dim</span>
+    </button>
+    <button id="btnEdges" class="toggle on" title="เส้นขอบ">
+      <svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg><span>เส้น</span>
+    </button>
+    <button id="btnHome" title="มุมมองทั้งหมด">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span>Fit</span>
+    </button>
+  </nav>
+
+  <!-- Side panel -->
+  <aside id="panel" class="hidden">
+    <div class="panel-head"><h2 id="panelTitle"></h2><button id="panelClose" class="icon">✕</button></div>
+    <div id="panelBody"></div>
+  </aside>
+
+  <!-- Measure bar -->
+  <div id="measureBar" class="floatbar hidden">
+    <span id="measureHint">แตะจุดแรกบนโมเดล</span>
+    <div class="seg small" id="snapToggle"><button class="on" data-snap="1">Snap</button><button data-snap="0">อิสระ</button></div>
+    <button id="measureUndo" class="pill">ย้อน</button>
+    <button id="measureClear" class="pill">ล้างทั้งหมด</button>
+  </div>
+
+  <!-- Pen bar -->
+  <div id="penBar" class="floatbar hidden">
+    <div class="seg" id="penKind"><button class="on" data-kind="pen">ปากกา</button><button data-kind="hl">ไฮไลต์</button></div>
+    <div id="colors">
+      <button class="sw on" data-c="#e5262a" style="--c:#e5262a"></button>
+      <button class="sw" data-c="#1f6feb" style="--c:#1f6feb"></button>
+      <button class="sw" data-c="#111418" style="--c:#111418"></button>
+      <button class="sw" data-c="#f2c200" style="--c:#f2c200"></button>
+      <button class="sw" data-c="#16a34a" style="--c:#16a34a"></button>
+    </div>
+    <div class="seg" id="penSize"><button data-s="2">S</button><button class="on" data-s="4">M</button><button data-s="8">L</button></div>
+    <button id="penUndo" class="pill">ย้อน</button>
+    <button id="penClear" class="pill">ล้าง</button>
+    <button id="penSave" class="pill primary">บันทึกภาพ</button>
+  </div>
+
+  <div id="snapDot" class="hidden"></div>
+  <div id="toast" class="hidden"></div>
+
+  <!-- Library / start screen -->
+  <div id="library" class="sheet">
+    <div class="sheet-card">
+      <div class="sheet-head">
+        <div>
+          <h1>Site Viewer</h1>
+          <p class="muted">เปิดโมเดล 3D จาก SketchUp (.glb ที่ export ด้วยปลั๊กอิน Site Viewer)</p>
+        </div>
+        <button id="libraryClose" class="icon hidden">✕</button>
+      </div>
+      <label class="openbtn">
+        <input type="file" id="fileInput" />
+        <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+        เปิดไฟล์จาก iPad / iCloud / OneDrive
+      </label>
+      <div class="tabs seg"><button class="on" data-tab="models">โมเดล</button><button data-tab="markups">ภาพ Markup</button></div>
+      <div id="libList"></div>
+    </div>
+  </div>
+
+  <!-- Image viewer -->
+  <div id="imgView" class="sheet hidden">
+    <div class="sheet-card wide">
+      <div class="sheet-head"><h2 id="imgTitle"></h2><button id="imgClose" class="icon">✕</button></div>
+      <img id="imgEl" alt="" />
+      <div class="row"><button id="imgShare" class="pill primary">แชร์ / บันทึกลงรูปภาพ</button><button id="imgDelete" class="pill danger">ลบ</button></div>
+    </div>
+  </div>
+
+  <!-- Confirm dialog -->
+  <div id="confirm" class="sheet hidden">
+    <div class="sheet-card" style="width:min(380px,100%)">
+      <h2 id="confirmText" style="margin:0;font-size:17px;line-height:1.4"></h2>
+      <div class="row" style="justify-content:flex-end;padding:0"><button id="confirmNo" class="pill">ยกเลิก</button><button id="confirmYes" class="pill danger">ลบ</button></div>
+    </div>
+  </div>
+
+  <div id="loading" class="hidden"><div class="spinner"></div><span>กำลังโหลดโมเดล…</span></div>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
