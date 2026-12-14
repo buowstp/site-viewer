@@ -39,3 +39,13 @@
 - **.glb** จากปลั๊กอิน Site Viewer (แนะนำ ได้ Tag, Scene, Section, Dim, ป้าย, Guide ครบ)
 - .gltf (แบบไฟล์เดียว), .dae, .fbx, .obj, .stl, .3ds, .ply เปิดได้เฉพาะรูปทรง ไฟล์ที่ไม่มีข้อมูลหน่วยจะเดาหน่วยจากขนาดโมเดล
 - **.skp เปิดตรงบน iPad ไม่ได้** เพราะ SketchUp ไม่มีตัวอ่านไฟล์สำหรับ iPad/เว็บ ต้อง export จาก SketchUp บนคอมก่อน
+
+
+## ไฟล์ Navisworks (.nwd / .nwc / .nwf)
+.nwd เป็นรูปแบบปิดของ Autodesk ไม่มีตัวอ่านบนเว็บหรือ iPad จึงต้อง export จาก Navisworks บนคอมก่อน
+1. เปิดไฟล์ใน Navisworks **Manage** หรือ **Simulate** (Navisworks Freedom ตัวดูฟรี export ไม่ได้)
+2. แท็บ **Output** › **Export Scene** › **FBX**
+3. ในหน้าต่าง FBX Options: ติ๊ก **Textures** (เลือก Embed) และตั้ง **Convert Units To = Meters** ถ้าไฟล์ใหญ่มากให้เปิด **Polygon Limiting**
+4. ส่งไฟล์ .fbx เข้า iPad แล้วเปิดใน Site Viewer
+
+แอพอ่านหน่วยจากไฟล์ FBX และย้ายโมเดลที่อยู่บนพิกัดจริง (หลายร้อย กม. จากจุด 0) มาไว้กลางจอโดยไม่เสียความละเอียด ระยะที่วัดยังถูกต้อง แต่ข้อมูล property ของ Navisworks, viewpoint และ clash ไม่ติดมาใน FBX

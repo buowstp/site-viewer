@@ -6,7 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { FBXLoader } from './vendor/FBXLoader.js'; // patched: keeps survey coordinates precise
 import { ColladaLoader } from 'three/addons/loaders/ColladaLoader.js';
 import { TDSLoader } from 'three/addons/loaders/TDSLoader.js';
 
@@ -14,7 +14,7 @@ export const SUPPORTED = [
   { ext: 'glb', label: '.glb', note: 'แนะนำ: export ด้วยปลั๊กอิน Site Viewer ได้ Tag, Scene, Section, Dim, ป้าย ครบ' },
   { ext: 'gltf', label: '.gltf', note: 'แบบไฟล์เดียว (ฝังข้อมูลในไฟล์)' },
   { ext: 'dae', label: '.dae', note: 'Collada (สีของกลุ่มบางส่วนอาจไม่ติดมา)' },
-  { ext: 'fbx', label: '.fbx', note: '' },
+  { ext: 'fbx', label: '.fbx', note: 'Navisworks: Output › Export Scene › FBX แล้วเปิดไฟล์ .fbx ในแอพนี้' },
   { ext: 'obj', label: '.obj', note: 'สีจาก .mtl จะไม่ติดมา' },
   { ext: 'stl', label: '.stl', note: '' },
   { ext: '3ds', label: '.3ds', note: '' },
@@ -23,6 +23,9 @@ export const SUPPORTED = [
 export const NOT_SUPPORTED = {
   skp: 'ไฟล์ .skp เปิดตรงบน iPad ไม่ได้ เพราะ SketchUp ไม่ได้เปิดตัวอ่านไฟล์ให้ใช้บน iPad/เว็บ ให้เปิดใน SketchUp บนคอม แล้วกด Extensions › Site Viewer › Export for iPad (หรือ File › Export › 3D Model เป็น .dae)',
   ifc: 'ยังไม่รองรับ .ifc ให้ export จาก SketchUp เป็น .glb ด้วยปลั๊กอิน หรือ .dae แทน',
+  nwd: 'ไฟล์ Navisworks เปิดตรงบน iPad ไม่ได้ (Autodesk ไม่เปิดรูปแบบไฟล์ให้ใช้) ให้เปิดใน Navisworks Manage/Simulate บนคอม แล้วกด Output › Export Scene › FBX (ติ๊ก Textures, Convert Units To = Meters) แล้วเปิดไฟล์ .fbx ในแอพนี้',
+  nwc: 'ไฟล์ Navisworks เปิดตรงบน iPad ไม่ได้ (Autodesk ไม่เปิดรูปแบบไฟล์ให้ใช้) ให้เปิดใน Navisworks Manage/Simulate บนคอม แล้วกด Output › Export Scene › FBX (ติ๊ก Textures, Convert Units To = Meters) แล้วเปิดไฟล์ .fbx ในแอพนี้',
+  nwf: 'ไฟล์ .nwf เก็บแค่ลิงก์ไปยังไฟล์อื่น ไม่มีโมเดลในตัว ให้เปิดใน Navisworks แล้ว Output › Export Scene › FBX แล้วเปิดไฟล์ .fbx ในแอพนี้',
   dwg: 'ไฟล์ .dwg เป็นแบบ 2D/CAD แอพนี้เปิดได้เฉพาะโมเดล 3D',
   pdf: 'แอพนี้เปิดได้เฉพาะโมเดล 3D',
   usdz: 'ยังไม่รองรับ .usdz (iPad เปิด .usdz ได้เองในแอพ Files) ให้ใช้ .glb แทน',
@@ -53,7 +56,8 @@ export async function parseModel(buffer, ext, name) {
     lines.forEach((l) => l.parent.remove(l));
   } else if (ext === 'fbx') {
     root = new FBXLoader().parse(buffer, '');
-    note = fixUnits(root);
+    restoreFbxOffsets(root);
+    note = fbxUnits(root);
   } else if (ext === 'obj') {
     root = new OBJLoader().parse(text(buffer));
     root.traverse((o) => { if (o.isMesh) o.material = grey(); });
@@ -106,7 +110,50 @@ export async function parseModel(buffer, ext, name) {
   }
   if (ext === 'dae' || ext === 'fbx' || ext === '3ds') normalizeMaterials(root);
   root.updateMatrixWorld(true);
+  // Navisworks/Civil models often sit at survey coordinates kilometres away from 0,0,0, which makes the view shake: move them home
+  if (meta.generic) {
+    const c = new THREE.Box3().setFromObject(root).getCenter(new THREE.Vector3());
+    if (Math.max(Math.abs(c.x), Math.abs(c.z)) > 5000 || Math.abs(c.y) > 5000) {
+      const outer = new THREE.Group();
+      outer.userData = root.userData;
+      outer.add(root);
+      root.position.set(-c.x, Math.abs(c.y) > 5000 ? -c.y : 0, -c.z);
+      root = outer;
+      root.updateMatrixWorld(true);
+    }
+  }
   return { root, meta, note };
+}
+
+// The patched FBXLoader moved far-away geometry to its own centre: put that centre back on the mesh transform
+// (kept in float64 on the CPU, so nothing is lost)
+function restoreFbxOffsets(root) {
+  const meshes = [];
+  root.traverse((o) => { if (o.isMesh && o.geometry.userData.fbxOffset) meshes.push(o); });
+  const T = new THREE.Matrix4(), inv = new THREE.Matrix4();
+  for (const m of meshes) {
+    const [x, y, z] = m.geometry.userData.fbxOffset;
+    m.updateMatrix();
+    T.makeTranslation(x, y, z);
+    m.matrix.multiply(T);
+    m.matrix.decompose(m.position, m.quaternion, m.scale);
+    inv.makeTranslation(-x, -y, -z);
+    for (const c of m.children) { c.updateMatrix(); c.matrix.premultiply(inv); c.matrix.decompose(c.position, c.quaternion, c.scale); }
+  }
+}
+
+// FBX stores its unit as centimetres per unit (Navisworks/Revit/3ds Max all write it); three.js leaves it to us.
+function fbxUnits(root) {
+  const f = Number(root.userData && root.userData.unitScaleFactor);
+  if (!(f > 0)) return fixUnits(root);
+  const s = f / 100; // -> metres
+  if (Math.abs(s - 1) > 1e-6) {
+    const g = new THREE.Group();
+    g.scale.setScalar(s);
+    while (root.children.length) g.add(root.children[0]);
+    root.add(g);
+  }
+  return '';
 }
 
 // Files with no unit info: guess from size (site models are rarely > 1 km or < 5 cm).
