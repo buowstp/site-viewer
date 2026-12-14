@@ -1083,7 +1083,7 @@ requestAnimationFrame(loop);
 renderLibrary();
 
 $('#formats').innerHTML = '<b>เปิดได้:</b> ' + SUPPORTED.map((x) => `<span class="fmt" title="${esc(x.note)}">${x.label}</span>`).join('') +
-  '<div class="fmtnote">.glb จากปลั๊กอิน Site Viewer ได้ข้อมูลครบที่สุด (Tag, Scene, Section, Dim, ป้าย) · ไฟล์อื่นเปิดได้เฉพาะรูปทรง<br>.skp เปิดตรงบน iPad ไม่ได้ ต้อง export จาก SketchUp บนคอมก่อน</div>';
+  '<div class="fmtnote">.glb จากปลั๊กอิน Site Viewer ได้ข้อมูลครบที่สุด (Tag, Scene, Section, Dim, ป้าย) · ไฟล์อื่นเปิดได้เฉพาะรูปทรง<br>.skp เปิดตรงบน iPad ไม่ได้ ต้อง export จาก SketchUp บนคอมก่อน<br>.nwd (Navisworks) เปิดตรงไม่ได้ ให้ export เป็น .fbx จาก Navisworks (Output › Export Scene › FBX)</div>';
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
